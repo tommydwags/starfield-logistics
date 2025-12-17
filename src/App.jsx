@@ -1,17 +1,18 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { getAuth, signInWithCustomToken, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
-import { 
-  Hammer, 
-  ShoppingCart, 
-  Database, 
-  Plus, 
-  Trash2, 
-  Check, 
-  Search, 
-  Save, 
-  Moon, 
+import { getAnalytics } from "firebase/analytics"; // Added for your config
+import {
+  Hammer,
+  ShoppingCart,
+  Database,
+  Plus,
+  Trash2,
+  Check,
+  Search,
+  Save,
+  Moon,
   Sun,
   AlertCircle,
   Package,
@@ -51,67 +52,93 @@ import {
   Download,
   Upload,
   RefreshCw,
-  Sparkles
+  Sparkles,
+  LogOut,
+  Lock
 } from 'lucide-react';
 
-// --- FIREBASE SETUP ---
+// --- FIREBASE CONFIGURATION (Dual-Mode) ---
 const getFirebaseConfig = () => {
+  // A. Check for Canvas/Immersive Environment
   try {
     if (typeof __firebase_config !== 'undefined') {
       return JSON.parse(__firebase_config);
     }
   } catch (e) {
-    console.error("Firebase config parse error", e);
+    console.error("Canvas config parse error", e);
   }
-  return null;
+
+  // B. Manual Config for Real/External Deployment
+  // UPDATED: Using your specific credentials
+  const manualConfig = {
+    apiKey: "AIzaSyD2pagm3feLw8KlmCoYFqZyKAE9_4erdUE",
+    authDomain: "starfield-logistics.firebaseapp.com",
+    projectId: "starfield-logistics",
+    storageBucket: "starfield-logistics.firebasestorage.app",
+    messagingSenderId: "59835681606",
+    appId: "1:59835681606:web:d4ce891481673f733b3347",
+    measurementId: "G-BJBBZQMVPE"
+  };
+
+  return manualConfig;
 };
 
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'starfield-companion-default';
+// Use the global app ID if in Canvas, otherwise use your project ID for the Firestore path
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'starfield-logistics';
 const firebaseConfig = getFirebaseConfig();
 
 let auth = null;
 let db = null;
+let analytics = null;
 
 if (firebaseConfig) {
-  const app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = getFirestore(app);
+  try {
+      const app = initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app);
+      // Initialize analytics only if in a browser environment that supports it
+      if (typeof window !== 'undefined') {
+        analytics = getAnalytics(app);
+      }
+  } catch (err) {
+      console.error("Firebase Initialization Error:", err);
+  }
 }
 
 // --- MASTER DATA ---
 const INITIAL_SYSTEMS_DB = {
     'Sol': [
-        { name: 'Mercury', moons: [] }, 
-        { name: 'Venus', moons: [] }, 
-        { name: 'Earth', moons: [{ name: 'Luna', environments: [] }] }, 
-        { name: 'Mars', moons: ['Phobos', 'Deimos'] }, 
-        { name: 'Jupiter', moons: ['Io', 'Europa', 'Ganymede', 'Callisto'] }, 
-        { name: 'Saturn', moons: [{ name: 'Titan', environments: ['Craters'] }, 'Enceladus'] }, 
-        { name: 'Uranus', moons: ['Miranda', 'Ariel', 'Umbriel', 'Titania', 'Oberon'] }, 
-        { name: 'Neptune', moons: ['Triton'] }, 
+        { name: 'Mercury', moons: [] },
+        { name: 'Venus', moons: [] },
+        { name: 'Earth', moons: [{ name: 'Luna', environments: [] }] },
+        { name: 'Mars', moons: ['Phobos', 'Deimos'] },
+        { name: 'Jupiter', moons: ['Io', 'Europa', 'Ganymede', 'Callisto'] },
+        { name: 'Saturn', moons: [{ name: 'Titan', environments: ['Craters'] }, 'Enceladus'] },
+        { name: 'Uranus', moons: ['Miranda', 'Ariel', 'Umbriel', 'Titania', 'Oberon'] },
+        { name: 'Neptune', moons: ['Triton'] },
         { name: 'Pluto', moons: ['Charon'] }
     ],
     'Alpha Centauri': [
-        { name: 'Jemison', moons: [] }, 
-        { name: 'Gagarin', moons: [] }, 
+        { name: 'Jemison', moons: [] },
+        { name: 'Gagarin', moons: [] },
         { name: 'Olivas', moons: ['Chawla', 'Zamka'] }
     ],
     'Cheyenne': [
-        { name: 'Akila', moons: ['Codos'] }, 
+        { name: 'Akila', moons: ['Codos'] },
         { name: 'Montara', moons: [] }
     ],
     'Volii': [
-        { name: 'Volii Alpha', moons: [] }, 
+        { name: 'Volii Alpha', moons: [] },
         { name: 'Volii Epsilon', moons: [] }
     ],
     'Narion': [
-        { name: 'Niira', moons: [] }, 
-        { name: 'Sumati', moons: ['Andraphon'] }, 
-        { name: 'Vectera', moons: [] }, 
+        { name: 'Niira', moons: [] },
+        { name: 'Sumati', moons: ['Andraphon'] },
+        { name: 'Vectera', moons: [] },
         { name: 'Anselon', moons: ['Kreet', 'Vectera'] }
     ],
     'Kryx': [
-        { name: 'Suvorov', moons: [] }, 
+        { name: 'Suvorov', moons: [] },
         { name: 'The Key', moons: [] }
     ]
 };
@@ -282,6 +309,36 @@ const ConfirmModal = ({ isOpen, title, message, onConfirm, onCancel, theme }) =>
   );
 };
 
+const LoginView = ({ onLogin }) => (
+  <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center relative overflow-hidden">
+    {/* Starfield-esque background decoration */}
+    <div className="absolute inset-0 pointer-events-none opacity-20 bg-[linear-gradient(rgba(18,16,10,0)_50%,rgba(0,0,0,0.1)_50%)] bg-[length:100%_4px]" />
+    
+    <div className="relative z-10 max-w-sm w-full bg-slate-900/80 backdrop-blur-md border border-amber-500/30 p-8 rounded-xl shadow-[0_0_50px_rgba(245,158,11,0.1)]">
+      <div className="flex justify-center mb-6">
+        <div className="w-20 h-20 bg-amber-500/10 rounded-full flex items-center justify-center border border-amber-500/50 animate-pulse">
+           <Zap size={40} className="text-amber-500" />
+        </div>
+      </div>
+      
+      <h1 className="text-3xl font-black text-white uppercase tracking-widest mb-2">Constellation</h1>
+      <p className="text-amber-500/60 text-xs font-mono uppercase tracking-widest mb-8">Logistics & Companion System</p>
+      
+      <div className="space-y-4">
+        <button 
+          onClick={onLogin}
+          className="w-full bg-amber-600 hover:bg-amber-500 text-black font-bold py-4 rounded-lg flex items-center justify-center gap-3 transition-all active:scale-95 shadow-lg shadow-amber-900/20"
+        >
+           <Globe size={20} /> Authenticate Pilot
+        </button>
+        <div className="text-[10px] text-slate-500 font-mono uppercase">
+           <Lock size={10} className="inline mr-1" /> Security Clearance Required
+        </div>
+      </div>
+    </div>
+  </div>
+);
+
 // --- SUB-COMPONENTS ---
 
 const OverviewView = ({ appData, theme, setActiveTab }) => {
@@ -335,9 +392,9 @@ const OverviewView = ({ appData, theme, setActiveTab }) => {
                     <div className="text-[8px] opacity-40">Credits</div>
                 </Card>
                 <Card theme={theme} className="col-span-1 flex flex-col items-center justify-center p-0 overflow-hidden relative">
-                     <div className={`absolute inset-0 flex items-center justify-center`}><svg className="w-full h-full -rotate-90" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" strokeWidth="8" className={`${color} opacity-10`} /><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" strokeWidth="8" strokeDasharray={`${readiness * 2.51} 251`} className={`${color} transition-all duration-1000 ease-out`} /></svg></div>
-                     <div className={`text-xl font-bold font-mono z-10 ${color}`}>{readiness}%</div>
-                     <div className="text-[7px] uppercase font-bold tracking-widest opacity-60 z-10 mt-1">Readiness</div>
+                      <div className={`absolute inset-0 flex items-center justify-center`}><svg className="w-full h-full -rotate-90" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" strokeWidth="8" className={`${color} opacity-10`} /><circle cx="50" cy="50" r="40" fill="none" stroke="currentColor" strokeWidth="8" strokeDasharray={`${readiness * 2.51} 251`} className={`${color} transition-all duration-1000 ease-out`} /></svg></div>
+                      <div className={`text-xl font-bold font-mono z-10 ${color}`}>{readiness}%</div>
+                      <div className="text-[7px] uppercase font-bold tracking-widest opacity-60 z-10 mt-1">Readiness</div>
                 </Card>
                 <Card theme={theme} className="col-span-1 flex flex-col items-center justify-center py-2">
                     <div className="text-[9px] font-bold uppercase opacity-50 mb-1">Total Mass Load</div>
@@ -601,12 +658,12 @@ const NodesView = ({ appData, theme, setModalOpen, setModalType, setEditNodeData
             <div className="flex gap-2 mt-4 items-center">
                 <Input theme={theme} placeholder="Search Systems or Resources..." value={search} onChange={(e) => setSearch(e.target.value)} className="flex-1" />
                 <div className="w-24">
-                     <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={`w-full p-2.5 text-xs rounded outline-none ${theme==='cockpit'?'bg-slate-950 border border-amber-700':'bg-white border-slate-300'}`}>
-                         <option value="name">Name</option>
-                         <option value="system">System</option>
-                         <option value="planet">Planet</option>
-                         <option value="type">Type</option>
-                     </select>
+                      <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={`w-full p-2.5 text-xs rounded outline-none ${theme==='cockpit'?'bg-slate-950 border border-amber-700':'bg-white border-slate-300'}`}>
+                          <option value="name">Name</option>
+                          <option value="system">System</option>
+                          <option value="planet">Planet</option>
+                          <option value="type">Type</option>
+                      </select>
                 </div>
                 <Button theme={theme} onClick={() => { setEditNodeData(null); setModalType('addNode'); setModalOpen(true); }}><Plus size={16}/></Button>
             </div>
@@ -990,7 +1047,7 @@ const DatabaseViewWrapper = ({ appData, theme, setModalOpen, setModalType, setEd
                                                                                 <div key={mName} className={`text-[10px] px-2 py-1 rounded flex flex-col gap-1 border ${theme==='cockpit'?'border-slate-600 bg-slate-700':'border-slate-300 bg-white'}`}>
                                                                                     <div className="flex items-center justify-between cursor-pointer" onClick={() => setExpandedMoon(expandedMoon === mName ? null : mName)}>
                                                                                         <div className="flex items-center gap-1"><Disc size={8}/> {mName} {mEnvs.length > 0 && `(${mEnvs.length} biomes)`}</div>
-                                                                                        <button onClick={(e) => { e.stopPropagation(); deleteMoon(sys, pName, mName); }} className="hover:text-red-500"><X size={8}/></button>
+                                                                                        <button onClick={() => { e.stopPropagation(); deleteMoon(sys, pName, mName); }} className="hover:text-red-500"><X size={8}/></button>
                                                                                     </div>
                                                                                     {expandedMoon === mName && (
                                                                                         <div className="pl-2 border-l border-current border-opacity-20 mt-1">
@@ -1035,34 +1092,71 @@ const DatabaseViewWrapper = ({ appData, theme, setModalOpen, setModalType, setEd
     );
 };
 
-const SettingsView = ({ appData, theme, updateCapacities, confirmAction, saveDataToFirebase, setAppData, showNotification, exportData, importData, softReset, updateDbToMaster }) => (
-    <div className="space-y-6 pb-20">
-        <Card theme={theme} className="flex flex-col gap-4">
-            <div className="flex justify-between items-center border-b border-opacity-10 border-current pb-2"><h3 className="text-sm font-bold uppercase flex items-center gap-2"><Settings size={16}/> Capacity Configuration</h3></div>
-            <div className="flex gap-4"><div className="flex-1"><label className="flex items-center gap-1 text-[10px] uppercase font-bold mb-1"><Ship size={10} /> Ship Cargo</label><input type="number" value={appData.capacities.ship} onChange={(e) => updateCapacities({ ship: parseInt(e.target.value) || 0 })} className={`w-full p-2 rounded text-sm font-mono ${theme==='cockpit'?'bg-slate-900 border border-amber-800 text-amber-100':'bg-slate-100 border border-slate-300'}`} /></div><div className="flex-1"><label className="flex items-center gap-1 text-[10px] uppercase font-bold mb-1"><User size={10} /> Personal</label><input type="number" value={appData.capacities.person} onChange={(e) => updateCapacities({ person: parseInt(e.target.value) || 0 })} className={`w-full p-2 rounded text-sm font-mono ${theme==='cockpit'?'bg-slate-900 border border-amber-800 text-amber-100':'bg-slate-100 border border-slate-300'}`} /></div></div>
-        </Card>
-        
-        <Card theme={theme}>
-            <h3 className="text-lg font-bold mb-4 flex items-center gap-2"><Database size={20}/> Data Management</h3>
-            <div className="flex flex-col gap-3">
-                <Button theme={theme} variant="secondary" onClick={exportData}><Download size={16}/> Export Data (Backup)</Button>
-                <div className="relative">
-                    <input type="file" accept=".json" onChange={importData} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                    <Button theme={theme} variant="secondary" className="w-full"><Upload size={16}/> Import Data</Button>
+const SettingsView = ({ appData, theme, updateCapacities, confirmAction, saveDataToFirebase, setAppData, showNotification, exportData, importData, softReset, updateDbToMaster, user }) => {
+    
+    const handleLogout = async () => {
+        confirmAction("Sign Out?", "You will return to the login screen.", async () => {
+            try {
+                if (auth) {
+                    await signOut(auth);
+                }
+            } catch (error) {
+                console.error("Logout failed", error);
+            }
+        });
+    };
+
+    return (
+        <div className="space-y-6 pb-20">
+            <Card theme={theme} className="flex flex-col gap-4 border-l-4 border-l-blue-500">
+                <div className="flex justify-between items-center border-b border-opacity-10 border-current pb-2">
+                    <h3 className="text-sm font-bold uppercase flex items-center gap-2"><User size={16}/> Pilot License</h3>
                 </div>
-                <Button theme={theme} variant="secondary" onClick={updateDbToMaster}><RefreshCw size={16}/> Update Database Definition</Button>
-            </div>
-        </Card>
+                <div className="flex flex-col gap-3">
+                    <div className="space-y-3">
+                        <div className="flex items-center gap-3">
+                            {user?.photoURL ? <img src={user.photoURL} className="w-10 h-10 rounded-full border border-current" alt="Avatar"/> : <div className="w-10 h-10 rounded-full bg-current opacity-20"/>}
+                            <div>
+                                <div className="font-bold text-sm">{user?.displayName || 'Unknown Pilot'}</div>
+                                <div className="text-[10px] opacity-60 font-mono">{user?.email}</div>
+                            </div>
+                        </div>
+                        <p className="text-[10px] opacity-50 bg-green-500/10 text-green-500 p-2 rounded border border-green-500/20">
+                            <Check size={10} className="inline mr-1"/> Cloud Sync Active
+                        </p>
+                        <Button theme={theme} variant="danger" size="sm" onClick={handleLogout}>
+                            <LogOut size={16} /> Sign Out
+                        </Button>
+                    </div>
+                </div>
+            </Card>
 
-        <Card theme={theme} className="border-amber-500/30">
-            <h3 className="text-lg font-bold mb-2 text-amber-500 flex items-center gap-2"><Sparkles size={20}/> New Game+</h3>
-            <p className="text-xs opacity-70 mb-4">Reset your universe state (Projects, Outposts, Stash) but keep your knowledge (Blueprints, Resource Data, System Maps).</p>
-            <Button theme={theme} onClick={softReset}>Enter the Unity (Soft Reset)</Button>
-        </Card>
+            <Card theme={theme} className="flex flex-col gap-4">
+                <div className="flex justify-between items-center border-b border-opacity-10 border-current pb-2"><h3 className="text-sm font-bold uppercase flex items-center gap-2"><Settings size={16}/> Capacity Configuration</h3></div>
+                <div className="flex gap-4"><div className="flex-1"><label className="flex items-center gap-1 text-[10px] uppercase font-bold mb-1"><Ship size={10} /> Ship Cargo</label><input type="number" value={appData.capacities.ship} onChange={(e) => updateCapacities({ ship: parseInt(e.target.value) || 0 })} className={`w-full p-2 rounded text-sm font-mono ${theme==='cockpit'?'bg-slate-900 border border-amber-800 text-amber-100':'bg-slate-100 border border-slate-300'}`} /></div><div className="flex-1"><label className="flex items-center gap-1 text-[10px] uppercase font-bold mb-1"><User size={10} /> Personal</label><input type="number" value={appData.capacities.person} onChange={(e) => updateCapacities({ person: parseInt(e.target.value) || 0 })} className={`w-full p-2 rounded text-sm font-mono ${theme==='cockpit'?'bg-slate-900 border border-amber-800 text-amber-100':'bg-slate-100 border border-slate-300'}`} /></div></div>
+            </Card>
+            
+            <Card theme={theme}>
+                <h3 className="text-lg font-bold mb-4 flex items-center gap-2"><Database size={20}/> Data Management</h3>
+                <div className="flex flex-col gap-3">
+                    <Button theme={theme} variant="secondary" onClick={exportData}><Download size={16}/> Export Data (Backup)</Button>
+                    <div className="relative">
+                        <input type="file" accept=".json" onChange={importData} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                        <Button theme={theme} variant="secondary" className="w-full"><Upload size={16}/> Import Data</Button>
+                    </div>
+                </div>
+            </Card>
 
-        <Card theme={theme} className="border-red-500/30"><h3 className="text-lg font-bold mb-2 text-red-500 flex items-center gap-2"><AlertCircle size={20}/> Danger Zone</h3><Button theme={theme} variant="danger" size="sm" onClick={() => confirmAction("Factory Reset", "This cannot be undone.", () => { saveDataToFirebase(DEFAULT_STATE); setAppData(DEFAULT_STATE); })}>Factory Reset (Wipe All)</Button></Card>
-    </div>
-);
+            <Card theme={theme} className="border-amber-500/30">
+                <h3 className="text-lg font-bold mb-2 text-amber-500 flex items-center gap-2"><Sparkles size={20}/> New Game+</h3>
+                <p className="text-xs opacity-70 mb-4">Reset your universe state (Projects, Outposts, Stash) but keep your knowledge (Blueprints, Resource Data, System Maps).</p>
+                <Button theme={theme} onClick={softReset}>Enter the Unity (Soft Reset)</Button>
+            </Card>
+
+            <Card theme={theme} className="border-red-500/30"><h3 className="text-lg font-bold mb-2 text-red-500 flex items-center gap-2"><AlertCircle size={20}/> Danger Zone</h3><Button theme={theme} variant="danger" size="sm" onClick={() => confirmAction("Factory Reset", "This cannot be undone.", () => { saveDataToFirebase(DEFAULT_STATE); setAppData(DEFAULT_STATE); })}>Factory Reset (Wipe All)</Button></Card>
+        </div>
+    );
+};
 
 // --- MAIN APP ---
 
@@ -1091,12 +1185,18 @@ export default function StarfieldCompanionV26() {
 
   useEffect(() => {
     if (!auth) { setLoading(false); return; }
-    const initAuth = async () => {
-      try { if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) await signInWithCustomToken(auth, __initial_auth_token); else await signInAnonymously(auth); } 
-      catch (err) { console.error("Auth failed:", err); }
-    };
-    initAuth();
-    return onAuthStateChanged(auth, (u) => { setUser(u); if (!u) setLoading(false); });
+
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+        // Strict Gate: If user is anonymous (guest from previous version), log them out to force Google Auth
+        if (u && u.isAnonymous) {
+           await signOut(auth);
+           setUser(null);
+        } else {
+           setUser(u);
+        }
+        setLoading(false);
+    });
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -1169,6 +1269,16 @@ export default function StarfieldCompanionV26() {
           saveDataToFirebase(newData);
           showNotification("Universe Reset. Knowledge Retained.");
       });
+  };
+
+  const loginWithGoogle = async () => {
+      try {
+          const provider = new GoogleAuthProvider();
+          await signInWithPopup(auth, provider);
+      } catch (error) {
+          console.error("Login failed", error);
+          showNotification("Login Failed: Popup Blocked?");
+      }
   };
 
   // --- LOGIC ---
@@ -1374,8 +1484,10 @@ export default function StarfieldCompanionV26() {
           planets[pIndex] = { name: planets[pIndex], environments: [envName], moons: [] };
       } else {
           // Avoid dups
-          if (!planets[pIndex].environments.includes(envName)) {
-              planets[pIndex] = { ...planets[pIndex], environments: [...(planets[pIndex].environments || []), envName] };
+          // FIX: Handle undefined environments property safely
+          const currentEnvs = planets[pIndex].environments || [];
+          if (!currentEnvs.includes(envName)) {
+              planets[pIndex] = { ...planets[pIndex], environments: [...currentEnvs, envName] };
           }
       }
       
@@ -1389,7 +1501,9 @@ export default function StarfieldCompanionV26() {
       const pIndex = planets.findIndex(p => (typeof p === 'string' ? p : p.name) === planetName);
       if (pIndex === -1 || typeof planets[pIndex] === 'string') return;
       
-      planets[pIndex] = { ...planets[pIndex], environments: planets[pIndex].environments.filter(e => e !== envName) };
+      // FIX: Handle undefined environments
+      const currentEnvs = planets[pIndex].environments || [];
+      planets[pIndex] = { ...planets[pIndex], environments: currentEnvs.filter(e => e !== envName) };
       const newSystems = { ...appData.systems, [systemName]: planets };
       const newData = { ...appData, systems: newSystems };
       setAppData(newData); saveDataToFirebase(newData);
@@ -1779,16 +1893,18 @@ export default function StarfieldCompanionV26() {
   if (loading) return <div className={`min-h-screen flex items-center justify-center ${theme === 'cockpit' ? 'bg-slate-950 text-amber-500' : 'bg-slate-50 text-slate-800'}`}><Loader2 size={48} className="animate-spin" /></div>;
   const themeClasses = theme === 'cockpit' ? "bg-slate-950 text-amber-500 font-mono" : "bg-slate-50 text-slate-800 font-sans";
 
+  if (!user) return <LoginView onLogin={loginWithGoogle} />;
+
   return (
     <div className={`min-h-screen flex flex-col transition-colors duration-500 ${themeClasses}`}>
-      <header className={`p-4 border-b flex justify-between items-center sticky top-0 z-20 backdrop-blur-md ${theme === 'cockpit' ? 'bg-slate-950/90 border-amber-900/50' : 'bg-white/90 border-slate-200'}`}><div className="flex items-center gap-2"><Zap size={20} className={theme==='cockpit'?'text-amber-400':'text-blue-600'} /><h1 className="font-bold tracking-widest uppercase text-sm md:text-base">Starfield Logistics<span className="opacity-50 ml-1 text-[10px]">Starvival Edition</span></h1></div><button onClick={() => setTheme(prev => prev === 'cockpit' ? 'clean' : 'cockpit')} className="p-2 rounded-full hover:bg-current/10 transition-colors">{theme === 'cockpit' ? <Sun size={18} /> : <Moon size={18} />}</button></header>
+      <header className={`p-4 border-b flex justify-between items-center sticky top-0 z-20 backdrop-blur-md ${theme === 'cockpit' ? 'bg-slate-950/90 border-amber-900/50' : 'bg-white/90 border-slate-200'}`}><div className="flex items-center gap-2"><Zap size={20} className={theme==='cockpit'?'text-amber-400':'text-blue-600'} /><h1 className="font-bold tracking-widest uppercase text-sm md:text-base">Constellation<span className="opacity-50 ml-1 text-[10px]">Logistics & Companion System</span></h1></div><button onClick={() => setTheme(prev => prev === 'cockpit' ? 'clean' : 'cockpit')} className="p-2 rounded-full hover:bg-current/10 transition-colors">{theme === 'cockpit' ? <Sun size={18} /> : <Moon size={18} />}</button></header>
       <main className="flex-1 p-4 md:p-6 w-full max-w-4xl mx-auto">
         {activeTab === 'overview' && <OverviewView appData={appData} theme={theme} setActiveTab={setActiveTab} />}
         {activeTab === 'projects' && <ProjectsView appData={appData} theme={theme} setModalOpen={setModalOpen} setModalType={setModalType} setEditProjectData={setEditProjectData} deleteProject={deleteProject} completeProject={completeProject} />}
         {activeTab === 'manifest' && <ManifestView appData={appData} theme={theme} handleLoot={handleLoot} handleStashUpdate={handleStashUpdate} />}
         {activeTab === 'nodes' && <NodesView appData={appData} theme={theme} setModalOpen={setModalOpen} setModalType={setModalType} setEditNodeData={setEditNodeData} deleteNode={deleteNode} />}
         {activeTab === 'database' && <DatabaseViewWrapper appData={appData} theme={theme} setModalOpen={setModalOpen} setModalType={setModalType} setEditBlueprintData={setEditBlueprintData} updateResource={updateResource} updateBlueprint={updateBlueprint} deleteBlueprint={deleteBlueprint} deleteResource={deleteResource} renameSystem={renameSystem} deleteSystem={deleteSystem} addPlanet={addPlanet} deletePlanet={deletePlanet} addEnvironment={addEnvironment} deleteEnvironment={deleteEnvironment} addMoon={addMoon} deleteMoon={deleteMoon} addMoonEnvironment={addMoonEnvironment} deleteMoonEnvironment={deleteMoonEnvironment} />}
-        {activeTab === 'settings' && <SettingsView appData={appData} theme={theme} updateCapacities={updateCapacities} confirmAction={confirmAction} saveDataToFirebase={saveDataToFirebase} setAppData={setAppData} showNotification={showNotification} exportData={exportData} importData={importData} softReset={softReset} updateDbToMaster={updateDbToMaster} />}
+        {activeTab === 'settings' && <SettingsView appData={appData} theme={theme} updateCapacities={updateCapacities} confirmAction={confirmAction} saveDataToFirebase={saveDataToFirebase} setAppData={setAppData} showNotification={showNotification} exportData={exportData} importData={importData} softReset={softReset} updateDbToMaster={updateDbToMaster} user={user} />}
       </main>
       {notification && <div className="fixed top-20 right-4 z-50 animate-in slide-in-from-right duration-300"><div className={`px-4 py-3 rounded shadow-lg flex items-center gap-2 ${theme==='cockpit'?'bg-amber-900 text-amber-100 border border-amber-500':'bg-slate-800 text-white'}`}><Check size={16} /> {notification}</div></div>}
       <nav className={`fixed bottom-0 w-full border-t pb-safe pt-2 px-2 flex justify-around z-30 backdrop-blur-md ${theme === 'cockpit' ? 'bg-slate-950/95 border-amber-900/50' : 'bg-white/95 border-slate-200'}`}>
